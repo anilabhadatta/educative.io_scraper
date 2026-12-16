@@ -8,6 +8,7 @@ from src.ScraperType.ApiScraper.Database.DatabaseQueryUtilities import (
     urls_for_image,
     urls_from_scan,
 )
+from src.Utility.UrlUtility import UrlUtility
 
 
 class PathsTableQueries:
@@ -364,14 +365,14 @@ class ComponentsTableQueries:
                 if not content.get("path"):
                     urls = urls_for_file(content, author_id, collection_id, page_id)
                     if urls:
-                        content["path"] = urls[0].replace("https://www.educative.io", "")
+                        content["path"] = UrlUtility.stripDomain(urls[0])
                 else:
                     urls = [content["path"]]
             elif comp_type == "Image":
                 if not content.get("path"):
                     urls = urls_for_image(content, author_id, collection_id, page_id)
                     if urls:
-                        content["path"] = urls[0].replace("https://www.educative.io", "")
+                        content["path"] = UrlUtility.stripDomain(urls[0])
                 else:
                     urls = [content["path"]]
             else:

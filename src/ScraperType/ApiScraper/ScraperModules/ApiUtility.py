@@ -41,6 +41,16 @@ class ApiUtility:
         self.coursePathModule = CoursePathModule(configJson)
 
 
+    def _getActiveBaseUrl(self, fallback_url=None):
+        current_url = None
+        if self.browser:
+            try:
+                current_url = self.browser.current_url
+            except Exception:
+                pass
+        return self.urlUtils.getBaseUrl(current_url or fallback_url)
+
+
     def getCourseApiUrlFromNetworkUrls(self, apiUrls, workType):
         try:
             if not apiUrls:
@@ -55,7 +65,9 @@ class ApiUtility:
                 match = PROJECT_API_URL_PATTERN.match(url.strip())
                 if match:
                     authorId, collectionId, projectId = match.group(1), match.group(2), match.group(3)
-                    courseAPIUrls.append(self.urlUtils.getCourseApiProjectUrl(authorId, collectionId, projectId, workType))
+                    courseAPIUrls.append(self.urlUtils.getCourseApiProjectUrl(
+                        authorId, collectionId, projectId, workType, baseUrl=self.urlUtils.getBaseUrl(url)
+                    ))
                     return courseAPIUrls
 
             # Priority 1: PAL endpoint in network capture.
@@ -66,7 +78,9 @@ class ApiUtility:
                     match = PAL_API_URL_PATTERN.match(url.strip())
                     if match:
                         authorId, collectionId = match.group(1), match.group(2)
-                        courseAPIUrls.append(self.urlUtils.getCourseApiPalUrl(authorId, collectionId, workType))
+                        courseAPIUrls.append(self.urlUtils.getCourseApiPalUrl(
+                            authorId, collectionId, workType, baseUrl=self.urlUtils.getBaseUrl(url)
+                        ))
                         # break
 
             # Priority 2: collection endpoint in network capture.
@@ -78,7 +92,8 @@ class ApiUtility:
                     if match:
                         authorId, collectionId = match.group(1), match.group(2)
                         courseAPIUrls.append(self.urlUtils.getCourseApiCollectionListUrl(
-                            {"authorId": authorId, "collectionId": collectionId}, workType
+                            {"authorId": authorId, "collectionId": collectionId}, workType,
+                            baseUrl=self.urlUtils.getBaseUrl(url)
                         ))
                         break
 
@@ -167,7 +182,9 @@ class ApiUtility:
                 projectApiUrl = courseApiUrls[0]
                 self.logger.info(f"Getting Course Collections JSON (Project) from URL: {projectApiUrl}")
                 jsonData = self.getMainApiContentJson(projectApiUrl, courseType)
-                result.append(self.projectModule.getProjectCollectionsJson(jsonData, workType))
+                result.append(self.projectModule.getProjectCollectionsJson(
+                    jsonData, workType, baseUrl=self._getActiveBaseUrl(projectApiUrl)
+                ))
                 return result
             
             for courseApiUrl in courseApiUrls:
@@ -247,9 +264,13 @@ class ApiUtility:
                             ).singleNodeValue;
             var hrefValue = "";
             if (anchorElement) {{
-                hrefValue = anchorElement.getAttribute('href');
+                hrefValue = anchorElement.getAttribute('href') || "";
             }}
-            return "{EDUCATIVE_BASE_URL}" + hrefValue + "{SHOW_CONTENT_QUERY}";
+            var origin = window.location.origin || "{EDUCATIVE_BASE_URL}";
+            if (hrefValue.startsWith("http://") || hrefValue.startsWith("https://")) {{
+                return hrefValue + "{SHOW_CONTENT_QUERY}";
+            }}
+            return origin + hrefValue + "{SHOW_CONTENT_QUERY}";
             """
             courseUrl = self.browser.execute_script(courseUrlJsScript)
             self.logger.info(f"Found Course URL: {courseUrl}")
@@ -272,7 +293,9 @@ class ApiUtility:
                 raise Exception("__NEXT_DATA__ script element not found on page")
             nextData = nextData["query"]
             self.logger.info(f"Found Next Data authorid {nextData.get('authorId')}, collectionid {nextData.get('collectionId')}")
-            courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(nextData, workType)
+            courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(
+                nextData, workType, baseUrl=self._getActiveBaseUrl()
+            )
             return courseApiUrl
         except Exception as e:
             lineNumber = e.__traceback__.tb_lineno
@@ -342,7 +365,9 @@ class ApiUtility:
                 self.osUtils.sleep(2)
 
             if resMap.get('authorId') and resMap.get('collectionId'):
-                courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(resMap, workType)
+                courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(
+                    resMap, workType, baseUrl=self._getActiveBaseUrl()
+                )
             else:
                 self.logger.info("authorId/collectionId not found in __next_f, falling back to getNextData")
                 courseApiUrl = self.getNextData(workType)

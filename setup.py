@@ -1,8 +1,10 @@
 import argparse
+import glob
 import os
 import platform
 import shutil
 import subprocess
+import sys
 
 
 class Setup:
@@ -36,14 +38,32 @@ class Setup:
         subprocess.run(self.command, shell=True)
 
 
+    def _getVenvPython(self):
+        """Return a Python executable with tkinter support when available."""
+        candidates = [sys.executable]
+        if self.currentOS == "Darwin":
+            candidates.extend(sorted(
+                glob.glob("/Library/Frameworks/Python.framework/Versions/*/bin/python3"),
+                reverse=True,
+            ))
+        for candidate in candidates:
+            if not candidate or not os.path.exists(candidate):
+                continue
+            res = subprocess.run([candidate, "-c", "import tkinter"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if res.returncode == 0:
+                return candidate
+        return sys.executable
+
+
     def installDependencies(self):
         self.removeFolderIfExists(self.envPath)
-        self.command = f"{self.pythonPrefix} -m venv env && {self.envActivation} && {self.pipPrefix} install -r requirements.txt && exit"
+        venv_python = self._getVenvPython()
+        self.command = f"\"{venv_python}\" -m venv env && {self.envActivation} && {self.pipPrefix} install --prefer-binary -r requirements.txt && exit"
         if self.currentOS == "Linux":
             self.installTkinterInLinux()
             self.installPython3DevInLinux()
             self.installVirtualEnvInLinux()
-            self.command = f"virtualenv env && {self.envActivation} && {self.pipPrefix} install -r requirements.txt && exit"
+            self.command = f"virtualenv env && {self.envActivation} && {self.pipPrefix} install --prefer-binary -r requirements.txt && exit"
         subprocess.run(self.command, shell=True)
 
 

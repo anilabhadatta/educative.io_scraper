@@ -1,7 +1,23 @@
 import asyncio
+import os
+import time
 
 from src.Logging.Logger import Logger
 from src.Utility.BrowserUtility import BrowserUtility
+from src.Utility.UrlUtility import UrlUtility
+
+
+_AUTH_COOKIE_NAMES = {
+    "logged_in",
+    "session",
+    "token",
+    "jwt",
+    "access_token",
+    "id_token",
+    "connect.sid",
+    "_educative_session",
+    "_devpath_session",
+}
 
 
 class LoginAccount:
@@ -12,6 +28,22 @@ class LoginAccount:
             self.logger = Logger(configJson, "LoginAccount").logger
         self.configJson = configJson
         self.browser = None
+
+
+    def _getLoginUrl(self):
+        base_url = UrlUtility.DEFAULT_BASE_URL
+        urls_file = (self.configJson or {}).get("courseUrlsFilePath") or ""
+        if urls_file and os.path.isfile(urls_file):
+            try:
+                with open(urls_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("http"):
+                            base_url = UrlUtility.getBaseUrl(line)
+                            break
+            except Exception:
+                pass
+        return f"{base_url}/explore"
 
 
     def start(self, configJson):
@@ -25,9 +57,9 @@ class LoginAccount:
                          """)
         try:
             self.browser = self.browserUtil.loadBrowser()
-            self.browser.get("https://educative.io/explore")
+            self.browser.get(self._getLoginUrl())
             while True:
-                pass
+                time.sleep(1)
         except KeyboardInterrupt:
             self.logger.error("Keyboard Interrupt")
         except Exception as e:
@@ -38,10 +70,38 @@ class LoginAccount:
             asyncio.get_event_loop().run_until_complete(self.browserUtil.shutdownChromeViaWebsocket())
 
 
+    def _hasAuthCookie(self):
+        try:
+            cookies = self.browser.get_cookies() or []
+            for cookie in cookies:
+                name = (cookie.get("name") or "").lower()
+                if name in _AUTH_COOKIE_NAMES or "logged_in" in name:
+                    if cookie.get("value"):
+                        return True
+        except Exception:
+            pass
+        try:
+            return bool(self.browser.execute_script(
+                '''return document.cookie.includes('logged_in')'''))
+        except Exception:
+            return False
+
+
     def checkIfLoggedIn(self):
         self.logger = Logger(self.configJson, "LoginAccount").logger
         self.logger.info("Checking if logged in...")
-        isLoggedIn = bool(self.browser.execute_script(
-            '''return document.cookie.includes('logged_in')'''))
-        if not isLoggedIn:
-            raise Exception("Login to your account in the browser...")
+        if self._hasAuthCookie():
+            return True
+
+        # In headed mode, give the user time to finish Google/SSO login instead of
+        # immediately raising and closing the browser.
+        if not self.configJson.get("headless", False):
+            self.logger.info("Not logged in yet; waiting up to 120s for login to complete in browser...")
+            deadline = time.time() + 120
+            while time.time() < deadline:
+                time.sleep(2)
+                if self._hasAuthCookie():
+                    self.logger.info("Login detected in browser.")
+                    return True
+
+        raise Exception("Login to your account in the browser...")

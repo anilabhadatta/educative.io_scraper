@@ -1,6 +1,7 @@
 import re
 
-EDUCATIVE_BASE_URL = "https://www.educative.io"
+EDUCATIVE_BASE_URL = "https://www.devpath.com"
+_DOMAIN_PATTERN = r"(?:www\.)?(?:devpath\.com|devpath\.io|educative\.io)"
 
 SHOW_CONTENT_QUERY = "?showContent=true"
 
@@ -23,13 +24,13 @@ SPECIAL_TOPIC_TYPES = [
 ]
 
 PROJECT_API_URL_PATTERN = re.compile(
-    r"^https:\/\/www\.educative\.io\/api\/project\/(\d+)\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$"
+    rf"^https:\/\/{_DOMAIN_PATTERN}\/api\/project\/(\d+)\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$"
 )
 PAL_API_URL_PATTERN = re.compile(
-    r"^https:\/\/www\.educative\.io\/api\/pal\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$"
+    rf"^https:\/\/{_DOMAIN_PATTERN}\/api\/pal\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$"
 )
 COLLECTION_API_URL_PATTERN = re.compile(
-    r"^https:\/\/www\.educative\.io\/api\/collection\/(\d+)\/(\d+)(?!.*\/(?:page|image)\/)(?:\/.*)?(?:\?.*)?$"
+    rf"^https:\/\/{_DOMAIN_PATTERN}\/api\/collection\/(\d+)\/(\d+)(?!.*\/(?:page|image)\/)(?:\/.*)?(?:\?.*)?$"
 )
 
 COLLECTION_TOPIC_API_URL_REGEX = re.compile(r"/api/collection/([^/]+)/([^/]+)/page/([^/]+)$")

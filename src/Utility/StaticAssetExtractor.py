@@ -50,6 +50,7 @@ import re
 
 from src.Common.Constants import constants
 from src.ScraperType.ApiScraper.APIScraperConstants import ASSET_SCAN_API_PATH_REGEX, UDATA_SCAN_REGEX
+from src.Utility.UrlUtility import UrlUtility
 
 # D2Diagram GCS base — files are stored at a public GCS bucket, not under /api/.
 # We mirror them locally under /api/educative-d2-diagrams/... so they fit the
@@ -78,22 +79,7 @@ def _load_config_json() -> dict:
 
 
 def _normalize_educative_api_url(raw_url) -> str:
-    if not isinstance(raw_url, str):
-        return ""
-
-    url = raw_url.strip()
-    if not url:
-        return ""
-
-    if url.startswith("/api/"):
-        return "https://www.educative.io" + url
-    if url.startswith("api/"):
-        return "https://www.educative.io/" + url
-    if url.startswith("https://www.educative.io/api/"):
-        return url
-    if url.startswith("http://www.educative.io/api/"):
-        return "https://" + url[len("http://"):]
-    return ""
+    return UrlUtility.normalizeApiUrl(raw_url, include_udata=False)
 
 
 def _urls_for_file(content: dict, author_id: str, collection_id: str, page_id: str) -> list:
@@ -271,11 +257,10 @@ def _urls_for_udata(content_json_str: str) -> tuple:
 
 
 def _clean_api_domains(content_json_str: str) -> str:
-    """Removes educative.io domain prefix from any /api/ paths in content_json."""
+    """Removes educative.io/devpath.com domain prefix from any /api/ paths in content_json."""
     if not content_json_str:
         return content_json_str
-    import re
-    return re.sub(r'https?://(?:www\.)?educative\.io/api/', '/api/', content_json_str)
+    return re.sub(rf'https?://{UrlUtility.DOMAIN_REGEX_PART}/api/', '/api/', content_json_str)
 
 
 def resolve_db_path(config_json: dict = None, db_path: str = None) -> str:

@@ -5,7 +5,7 @@ from src.Logging.Logger import Logger
 
 
 class NetworkMonitor:
-    _API_PATTERN = re.compile(r"^https://(?:www\.)?educative\.io/api/.+$")
+    _API_PATTERN = re.compile(r"^https://(?:www\.)?(?:devpath\.com|devpath\.io|educative\.io)/api/.+$")
 
     _PERFORMANCE_SCRIPT = """
         const entries = performance.getEntriesByType('resource') || [];

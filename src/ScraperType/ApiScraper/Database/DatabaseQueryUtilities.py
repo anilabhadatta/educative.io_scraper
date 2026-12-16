@@ -1,4 +1,5 @@
 from src.ScraperType.ApiScraper.APIScraperConstants import ASSET_SCAN_API_PATH_REGEX
+from src.Utility.UrlUtility import UrlUtility
 
 def page_id_from_api_url(api_url: str) -> str:
     try:
@@ -31,7 +32,7 @@ def urls_for_public_image(content: dict, page_type: str, source_id: str) -> str 
     serving_url = content.get("serving_url") or content.get("serving_url_2x") or ""
     if serving_url:
         # Strip domain if absolute, keep as-is if relative
-        return serving_url.replace("https://www.educative.io", "")
+        return UrlUtility.stripDomain(serving_url)
 
     image_id = content.get("image_id")
     if not image_id or not source_id:

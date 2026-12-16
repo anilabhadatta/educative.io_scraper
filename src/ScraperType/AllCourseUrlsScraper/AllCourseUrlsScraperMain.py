@@ -17,6 +17,7 @@ from selenium.webdriver.support import expected_conditions as EC
 
 from src.Utility.FileUtility import FileUtility
 from src.Utility.OSUtility import OSUtility
+from src.Utility.UrlUtility import UrlUtility
 
 
 class AllCourseUrlsScraper:
@@ -60,8 +61,9 @@ class AllCourseUrlsScraper:
     def start(self):
         self.logger.info("Started All Course Urls scraper.")
         try:
+            base_url = UrlUtility.DEFAULT_BASE_URL
             allDataFromEducative = json.loads(
-                self.cloudscraper.get("https://www.educative.io/api/reader/featured_items").content)
+                self.cloudscraper.get(f"{base_url}/api/reader/featured_items").content)
             allCoursesData = allDataFromEducative["works"]
             allPathsData = allDataFromEducative["tracks"]
             allCloudLabData = allDataFromEducative["standalone_cloudlabs"]
@@ -102,16 +104,17 @@ class AllCourseUrlsScraper:
                     f"Skipping {type} with title {title} as it is part of parent pal {parent_pal}"
                 )
                 continue
+            base_url = UrlUtility.DEFAULT_BASE_URL
             if type == "courses":
                 url = "courses/" + data["course_url_slug"] if ("course_url_slug" in data and
                        data["course_url_slug"]) else "collection/" + str(data["author_id"]) + "/" + str(data["id"])
-                url = ["https://www.educative.io/" + url]
+                url = [f"{base_url}/" + url]
             elif type == "paths":
                 url = "path/" + data["course_url_slug"] if ("course_url_slug" in data and
                        data["course_url_slug"]) else "collection/" + str(data["author_id"]) + "/" + str(data["id"])
-                url = ["https://www.educative.io/" + url, data['module_count'], data['work_titles']]
+                url = [f"{base_url}/" + url, data['module_count'], data['work_titles']]
             else:
-                url = ["https://www.educative.io/" + type + "/" + data["url_slug"]]
+                url = [f"{base_url}/" + type + "/" + data["url_slug"]]
                 
             self.logger.debug(url)
             links.append(url)
@@ -138,7 +141,7 @@ class AllCourseUrlsScraper:
                             f"No lesson links found for course url: {courseLink[0]}; skipping for now"
                         )
                         continue
-                    firstTopicLink = "https://www.educative.io" + topicLinks[0].get('href')
+                    firstTopicLink = UrlUtility.getBaseUrl(courseLink[0]) + topicLinks[0].get('href')
                     self.logger.info(firstTopicLink)
                     if firstTopicLink not in self.topicLinkLogData:
                         self.topicLinkLogger.info(firstTopicLink)
@@ -214,7 +217,7 @@ class AllCourseUrlsScraper:
                 var hrefData = []
                 for (var i = 0; i < urlContainer.snapshotLength; i++) {{
                     var element = urlContainer.snapshotItem(i);
-                    var link = "https://www.educative.io" + element.querySelector("a").getAttribute('href');
+                    var link = (window.location.origin || "https://www.devpath.com") + element.querySelector("a").getAttribute('href');
                     hrefData.push(link);
                 }}
                 return hrefData"""

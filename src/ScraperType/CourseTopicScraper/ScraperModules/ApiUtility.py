@@ -27,6 +27,16 @@ class ApiUtility:
         self.logger = Logger(configJson, "ApiUtility").logger
 
 
+    def _getActiveBaseUrl(self, fallback_url=None):
+        current_url = None
+        if self.browser:
+            try:
+                current_url = self.browser.current_url
+            except Exception:
+                pass
+        return self.urlUtils.getBaseUrl(current_url or fallback_url)
+
+
     def getCourseApiUrlFromNetworkUrls(self, apiUrls, courseUrl):
         try:
             if not apiUrls:
@@ -34,9 +44,10 @@ class ApiUtility:
                 return None
 
             workType = "module" if "/module/" in courseUrl or "/pal/" in courseUrl else "collection"
-            projectPattern = re.compile(r"^https:\/\/www\.educative\.io\/api\/project\/(\d+)\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$")
-            palPattern = re.compile(r"^https:\/\/www\.educative\.io\/api\/pal\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$")
-            collectionPattern = re.compile(r"^https:\/\/www\.educative\.io\/api\/collection\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$")
+            domain = self.urlUtils.DOMAIN_REGEX_PART
+            projectPattern = re.compile(rf"^https:\/\/{domain}\/api\/project\/(\d+)\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$")
+            palPattern = re.compile(rf"^https:\/\/{domain}\/api\/pal\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$")
+            collectionPattern = re.compile(rf"^https:\/\/{domain}\/api\/collection\/(\d+)\/(\d+)(?:\/.*)?(?:\?.*)?$")
 
             # Priority 1: Project endpoint in network capture.
             for url in reversed(apiUrls):
@@ -45,7 +56,8 @@ class ApiUtility:
                 match = projectPattern.match(url.strip())
                 if match:
                     authorId, collectionId, projectId = match.group(1), match.group(2), match.group(3)
-                    return f"https://www.educative.io/api/project/{authorId}/{collectionId}/{projectId}"
+                    base = self.urlUtils.getBaseUrl(url)
+                    return f"{base}/api/project/{authorId}/{collectionId}/{projectId}"
 
             # Priority 1: PAL endpoint in network capture.
             for url in reversed(apiUrls):
@@ -54,7 +66,8 @@ class ApiUtility:
                 match = palPattern.match(url.strip())
                 if match:
                     authorId, collectionId = match.group(1), match.group(2)
-                    return f"https://www.educative.io/api/pal/{authorId}/{collectionId}?work_type={workType}"
+                    base = self.urlUtils.getBaseUrl(url)
+                    return f"{base}/api/pal/{authorId}/{collectionId}?work_type={workType}"
 
             # Priority 2: collection endpoint in network capture.
             for url in reversed(apiUrls):
@@ -63,7 +76,8 @@ class ApiUtility:
                 match = collectionPattern.match(url.strip())
                 if match:
                     authorId, collectionId = match.group(1), match.group(2)
-                    return f"https://www.educative.io/api/collection/{authorId}/{collectionId}?work_type={workType}"
+                    base = self.urlUtils.getBaseUrl(url)
+                    return f"{base}/api/collection/{authorId}/{collectionId}?work_type={workType}"
 
             self.logger.warning(
                 f"No matching /api/project/<author>/<collection>/<project>, /api/pal/<author>/<collection> "
@@ -178,7 +192,8 @@ class ApiUtility:
 
 
     def _inferProjectTopicApiTemplate(self, apiUrls, authorId, collectionId, projectId, topicIds):
-        baseProjectApiUrl = f"https://www.educative.io/api/project/{authorId}/{collectionId}/{projectId}"
+        base = self._getActiveBaseUrl()
+        baseProjectApiUrl = f"{base}/api/project/{authorId}/{collectionId}/{projectId}"
         topicIdSet = {str(topicId) for topicId in topicIds if topicId is not None}
         if apiUrls:
             for url in reversed(apiUrls):
@@ -338,7 +353,7 @@ class ApiUtility:
                 nonlocal topicIdx
                 if topicId is None or not topicTitle:
                     return
-                baseApiUrl = f"https://www.educative.io/api/collection/{authorId}/{collectionId}/page/"
+                baseApiUrl = f"{self._getActiveBaseUrl()}/api/collection/{authorId}/{collectionId}/page/"
                 topicApiUrl = baseApiUrl + str(topicId) + f"?work_type={courseType}"
                 topicSlug = slugify(topicTitle)
 
@@ -508,7 +523,7 @@ class ApiUtility:
             categoryType = ["COLLECTION_PROJECT", "COLLECTION_CATEGORY", "COLLECTION_ASSESSMENT", "PATH_EXTERNAL_PROJECT", "PATH_EXTERNAL_ASSESSMENT", "CLOUD_LAB", "LINKED_MOCK_INTERVIEW", "PATH_INTERNAL_MODULE"]
             if isPalUrl:
                 return self.getCourseCollectionsJsonPal(primaryApiUrl, categoryType, courseType, jsonData)
-            baseApiUrl = f"https://www.educative.io/api/collection/{authorId}/{collectionId}/page/"
+            baseApiUrl = f"{self._getActiveBaseUrl()}/api/collection/{authorId}/{collectionId}/page/"
             topicIdx = 0
             toc = []
             for category in categories:
@@ -567,9 +582,13 @@ class ApiUtility:
             topicUrlJsScript = f"""
             var topicUrls = document.evaluate("{topicUrlSelector}", document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
             var hrefData  = [];
+            var origin = window.location.origin || "{self.urlUtils.DEFAULT_BASE_URL}";
             for (var i = 0; i < topicUrls.snapshotLength; i++) {{
                 var element = topicUrls.snapshotItem(i);
-                var href = 'https://www.educative.io' + element.getAttribute('href') + "?showContent=true";
+                var rawHref = element.getAttribute('href') || '';
+                var href = (rawHref.startsWith('http://') || rawHref.startsWith('https://'))
+                    ? rawHref + "?showContent=true"
+                    : origin + rawHref + "?showContent=true";
                 isButtonInsideHref = element.querySelector('button');
                 if(isButtonInsideHref === null && href.indexOf("/certificate?") === -1) {{
                     hrefData.push(href);
@@ -616,9 +635,13 @@ class ApiUtility:
                             ).singleNodeValue;
             var hrefValue = "";
             if (anchorElement) {{
-                hrefValue = anchorElement.getAttribute('href');
+                hrefValue = anchorElement.getAttribute('href') || "";
             }}
-            return "https://www.educative.io" + hrefValue + "?showContent=true";
+            var origin = window.location.origin || "{self.urlUtils.DEFAULT_BASE_URL}";
+            if (hrefValue.startsWith("http://") || hrefValue.startsWith("https://")) {{
+                return hrefValue + "?showContent=true";
+            }}
+            return origin + hrefValue + "?showContent=true";
             """
             courseUrl = self.browser.execute_script(courseUrlJsScript)
             self.logger.info(f"Found Course URL: {courseUrl}")
@@ -641,7 +664,7 @@ class ApiUtility:
                 raise Exception("__NEXT_DATA__ script element not found on page")
             nextData = nextData["query"]
             self.logger.info(f"Found Next Data authorid {nextData.get('authorId')}, collectionid {nextData.get('collectionId')}")
-            courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(nextData)
+            courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(nextData, baseUrl=self._getActiveBaseUrl())
             return courseApiUrl
         except Exception as e:
             lineNumber = e.__traceback__.tb_lineno
@@ -680,7 +703,7 @@ class ApiUtility:
                 self.osUtils.sleep(2)
 
             if resMap.get('authorId') and resMap.get('collectionId'):
-                courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(resMap)
+                courseApiUrl = self.urlUtils.getCourseApiCollectionListUrl(resMap, baseUrl=self._getActiveBaseUrl())
             else:
                 self.logger.info("authorId/collectionId not found in __next_f, falling back to getNextData")
                 courseApiUrl = self.getNextData()

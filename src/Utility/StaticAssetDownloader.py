@@ -41,6 +41,7 @@ from src.Common.Constants import constants
 from src.Main.LoginAccount import LoginAccount
 from src.Utility.BrowserUtility import BrowserUtility
 from src.Utility.OSUtility import OSUtility
+from src.Utility.UrlUtility import UrlUtility
 from src.Logging.Logger import Logger
 
 
@@ -144,18 +145,29 @@ def _file_path_for_url(url: str, save_dir: Path) -> Path:
     return save_dir / path
 
 
-def _build_session(browser) -> requests.Session:
+def _detect_base_url_from_db(conn: sqlite3.Connection) -> str:
+    try:
+        row = conn.execute("SELECT url FROM courses WHERE url IS NOT NULL LIMIT 1").fetchone()
+        if row and row[0]:
+            return UrlUtility.getBaseUrl(row[0])
+    except Exception:
+        pass
+    return UrlUtility.DEFAULT_BASE_URL
+
+
+def _build_session(browser, base_url: str = None) -> requests.Session:
     """
     Extract all cookies from the authenticated browser and load them into a
     requests.Session. Also sets a realistic User-Agent and Referer so the
     API doesn't reject the request.
     """
+    base = UrlUtility.getBaseUrl(base_url)
     session = requests.Session()
     for cookie in browser.get_cookies():
         session.cookies.set(
             cookie["name"],
             cookie["value"],
-            domain=cookie.get("domain", ".educative.io"),
+            domain=cookie.get("domain", ""),
         )
     session.headers.update({
         "User-Agent": (
@@ -163,35 +175,16 @@ def _build_session(browser) -> requests.Session:
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/116.0.0.0 Safari/537.36"
         ),
-        "Referer": "https://www.educative.io/",
+        "Referer": f"{base}/",
         "Accept": "*/*",
     })
     return session
 
-def _normalize_educative_api_url(raw_url) -> str:
-    if not isinstance(raw_url, str):
-        return ""
-
-    url = raw_url.strip()
-    if not url:
-        return ""
-
-    if url.startswith("/api/"):
-        return "https://www.educative.io" + url
-    if url.startswith("api/"):
-        return "https://www.educative.io/" + url
-    if url.startswith("/udata/"):
-        return "https://www.educative.io" + url
-    if url.startswith("udata/"):
-        return "https://www.educative.io/" + url
-    if url.startswith("https://www.educative.io/api/") or url.startswith("https://www.educative.io/udata/"):
-        return url
-    if url.startswith("http://www.educative.io/api/") or url.startswith("http://www.educative.io/udata/"):
-        return "https://" + url[len("http://"):]
-    return ""
+def _normalize_educative_api_url(raw_url, base_url: str = None) -> str:
+    return UrlUtility.normalizeApiUrl(raw_url, base_url=base_url, include_udata=True)
 
 
-def _resolve_url_entry(entry, save_dir: Path):
+def _resolve_url_entry(entry, save_dir: Path, base_url: str = None):
     """Normalise an assets_json entry into a (key, fetch_url, dest, use_session) tuple.
 
     Two entry shapes are supported:
@@ -210,8 +203,8 @@ def _resolve_url_entry(entry, save_dir: Path):
         dest = save_dir / local_path.lstrip("/")
         return (local_path, download_url, dest, False)  # use_session=False (public GCS)
 
-    # Plain URL string — must be a valid educative /api/ URL
-    normalized = _normalize_educative_api_url(entry)
+    # Plain URL string — must be a valid educative/devpath /api/ URL
+    normalized = _normalize_educative_api_url(entry, base_url=base_url)
     if not normalized:
         return None
     dest = _file_path_for_url(normalized, save_dir)
@@ -304,6 +297,8 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
     logger.info(f"Found {len(rows)} topic row(s) in static_assets.")
     print(f"Found {len(rows)} topic row(s) in static_assets.")
 
+    base_url = _detect_base_url_from_db(conn)
+
     # Build the global unique key set once for progress and final totals.
     # Both plain educative URLs and D2Diagram [local_path, gcs_url] pairs
     # are normalised via _resolve_url_entry.
@@ -316,7 +311,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
 
         for url_entries in assets.values():
             for entry in url_entries:
-                resolved = _resolve_url_entry(entry, save_dir)
+                resolved = _resolve_url_entry(entry, save_dir, base_url=base_url)
                 if resolved:
                     unique_urls.add(resolved[0])  # key
 
@@ -342,11 +337,12 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
     browser.set_window_size(1920, 1080)
 
     try:
-        browser.get("https://www.educative.io")
+        browser.get(base_url)
         osUtils.sleep(3)
         loginUtils.checkIfLoggedIn()
-        session = _build_session(browser)
-        logger.info(f"Extracted {len(browser.get_cookies())} cookies from browser session")
+        active_base_url = UrlUtility.getBaseUrl(browser.current_url, default=base_url)
+        session = _build_session(browser, base_url=active_base_url)
+        logger.info(f"Extracted {len(browser.get_cookies())} cookies from browser session ({active_base_url})")
     except Exception as e:
         logger.error(f"Login / cookie extraction failed: {e}")
         conn.close()
@@ -387,7 +383,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
             row_urls: list = []  # list of (key, fetch_url, dest, use_session)
             for url_entries in assets.values():
                 for entry in url_entries:
-                    resolved = _resolve_url_entry(entry, save_dir)
+                    resolved = _resolve_url_entry(entry, save_dir, base_url=active_base_url)
                     if resolved and resolved[0] not in seen_in_row:
                         seen_in_row.add(resolved[0])
                         row_urls.append(resolved)

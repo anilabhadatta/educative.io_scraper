@@ -22,7 +22,7 @@ class ProjectModule:
 		self.logger = Logger(configJson, "ProjectModule").logger
 
 
-	def getProjectCollectionsJson(self, jsonData, workType):
+	def getProjectCollectionsJson(self, jsonData, workType, baseUrl=None):
 		authorId = str(jsonData["author_id"])
 		collectionId = str(jsonData["collection_id"])
 		projectId = str(jsonData["project_id"])
@@ -49,6 +49,7 @@ class ProjectModule:
 				projectId=projectId,
 				pageId=pageId,
 				workType=workType,
+				baseUrl=baseUrl,
 			)
 			topicUrl = "cannot infer_project_topic_url"
 

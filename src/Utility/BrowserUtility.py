@@ -29,8 +29,12 @@ class BrowserUtility:
     def loadBrowser(self):
         try:
             self.logger.info("Loading Browser...")
-            options = self.setChromeOptions()
-            if self.configJson["ucdriver"]:
+            if self.devToolUrl:
+                options = webdriver.ChromeOptions()
+                options.debugger_address = self.devToolUrl
+                chromeService = Service(executable_path=constants.chromeDriverPath)
+                self.browser = webdriver.Chrome(service=chromeService, options=options)
+            elif self.configJson["ucdriver"]:
                 proxy = None
                 if self.configJson["isProxy"]:
                     proxy = self.configJson["proxy"]
@@ -44,9 +48,8 @@ class BrowserUtility:
                                       proxy=proxy, chromium_arg=chrome_args,
                                       headed=not self.configJson["headless"], driver_version=self.configJson['binaryversion'])
             else:
+                options = self.setChromeOptions()
                 options.add_argument(f'user-data-dir={self.userDataDir}')
-                if self.devToolUrl:
-                    options.debugger_address = self.devToolUrl
                 chromeService = Service(executable_path=constants.chromeDriverPath)
                 self.browser = webdriver.Chrome(service=chromeService, options=options)
             self.browser.set_window_size(1920, 1080)

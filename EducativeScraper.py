@@ -8,7 +8,6 @@ from src.Utility.DownloadUtility import DownloadUtility
 from src.Main.StartTerminalScraper import StartTerminalScraper
 from src.Utility.ConfigUtility import ConfigUtility
 from src.Common.Constants import constants
-from src.UI.HomeScreenGUI import HomeScreen
 from src.Utility.FileUtility import FileUtility
 from src.Main.LoginAccount import LoginAccount
 
@@ -44,6 +43,7 @@ class EducativeScraper:
 
     def run(self):
         if not any(vars(self.cmdArgs).values()):
+            from src.UI.HomeScreenGUI import HomeScreen
             HomeScreen().createHomeScreen(version)
         else:
             self.loadDefaultConfig()

@@ -44,6 +44,7 @@ class CoursePathModule:
 				collectionId=collectionId,
 				pageId=pageId,
 				workType=workType,
+				baseUrl=self.urlUtils.getBaseUrl(topicUrl),
 			)
 			builtTopicUrl = self.urlUtils.getCollectionTopicPageUrl(topicUrl, page)
 
