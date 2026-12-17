@@ -87,19 +87,20 @@ class LoginAccount:
             return False
 
 
-    def checkIfLoggedIn(self):
+    def checkIfLoggedIn(self, *, headless_wait_seconds=0):
         self.logger = Logger(self.configJson, "LoginAccount").logger
         self.logger.info("Checking if logged in...")
         if self._hasAuthCookie():
             return True
 
-        # In headed mode, give the user time to finish Google/SSO login instead of
-        # immediately raising and closing the browser.
-        if not self.configJson.get("headless", False):
-            self.logger.info("Not logged in yet; waiting up to 120s for login to complete in browser...")
-            deadline = time.time() + 120
-            while time.time() < deadline:
-                time.sleep(2)
+        # Headed sessions allow manual SSO. Headless reconnects may need
+        # a shorter wait for the site to restore its login cookie.
+        wait = headless_wait_seconds if self.configJson.get("headless", False) else 120
+        if wait > 0:
+            self.logger.info(f"Waiting up to {wait}s for browser login...")
+            deadline = time.monotonic() + wait
+            while (remaining := deadline - time.monotonic()) > 0:
+                time.sleep(min(2, remaining))
                 if self._hasAuthCookie():
                     self.logger.info("Login detected in browser.")
                     return True

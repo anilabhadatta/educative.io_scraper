@@ -187,7 +187,7 @@ def _fetch_browser_once(browser, url, base_url, login, logger):
         browser.set_script_timeout(60)
         browser.set_page_load_timeout(30)
         browser.get(base_url)
-        login.checkIfLoggedIn()
+        login.checkIfLoggedIn(headless_wait_seconds=15)
     except Exception as exc:
         raise WebDriverException(f"Could not restore signed-in Chrome session: {exc}") from exc
     return _browser_asset(browser, url)
