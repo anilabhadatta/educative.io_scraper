@@ -35,7 +35,7 @@ import sqlite3
 import sys
 from pathlib import Path
 import requests
-from selenium.common.exceptions import WebDriverException
+from selenium.common.exceptions import InvalidSessionIdException, WebDriverException
 
 from src.Common.Constants import constants
 from src.Main.LoginAccount import LoginAccount
@@ -160,6 +160,29 @@ def _close_browser(browser_utils):
         asyncio.get_event_loop().run_until_complete(browser_utils.shutdownChromeViaWebsocket())
     except Exception:
         pass
+
+
+def _fetch_with_reconnect(browser, url, base_url, login, logger):
+    try:
+        return _browser_asset(browser, url)
+    except WebDriverException as exc:
+        disconnected = isinstance(exc, InvalidSessionIdException) or any(
+            msg in str(exc).lower() for msg in ("not connected to devtools", "invalid session id")
+        )
+        reconnect = getattr(browser, "reconnect", None)
+        if not disconnected or not callable(reconnect):
+            raise
+
+    logger.warning("Chrome session disconnected. Reconnecting once to retry the current asset.")
+    try:
+        reconnect()
+        browser.set_script_timeout(60)
+        browser.set_page_load_timeout(30)
+        browser.get(base_url)
+        login.checkIfLoggedIn()
+    except Exception as exc:
+        raise WebDriverException(f"Could not restore signed-in Chrome session: {exc}") from exc
+    return _browser_asset(browser, url)
 
 
 def _browser_asset(browser, url):
@@ -378,6 +401,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
         conn.close()
         _close_browser(browserUtils)
         raise
+    consecutive_denials = 0
     browser_mode = False
     pending = set()
     downloaded_set: set = set()   # cross-row dedup (same URL referenced by multiple topics)
@@ -453,13 +477,13 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                     if not use_session:
                         resp = requests.get(fetch_url, timeout=30)
                     elif browser_mode:
-                        resp = _browser_asset(browser, fetch_url)
+                        resp = _fetch_with_reconnect(browser, fetch_url, active_base_url, loginUtils, logger)
                     else:
                         resp = session.get(fetch_url, timeout=30)
                         if resp.status_code in (401, 403) or "text/html" in resp.headers.get("Content-Type", ""):
                             logger.warning(f"Session returned {resp.status_code}, checking in signed-in browser")
                             browser_mode = True
-                            resp = _browser_asset(browser, fetch_url)
+                            resp = _fetch_with_reconnect(browser, fetch_url, active_base_url, loginUtils, logger)
                     if use_session and "text/html" in resp.headers.get("Content-Type", "") and resp.status_code == 200:
                         logger.error("Browser returned HTML instead of an asset. Check login and lesson access.")
                         failed_total += 1
@@ -481,6 +505,8 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                     continue
 
                 status_code = resp.status_code
+                if use_session:
+                    consecutive_denials = consecutive_denials + 1 if status_code == 403 else 0
                 if status_code == 404:
                     logger.warning(f"Not found (HTTP 404), skipping: {fetch_url}")
                     _record_failed_url(conn, 404, fetch_url)
@@ -492,20 +518,6 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                         progress_queue.put(("progress-course", processed_urls))
                     continue
 
-                if use_session and status_code in (401, 403):
-                    logger.error(
-                        f"Auth failed (HTTP {status_code}) for {fetch_url}. "
-                        "Stopping downloader."
-                    )
-                    _record_failed_url(conn, status_code, fetch_url)
-                    row_failed   += 1
-                    failed_total += 1
-                    processed_urls += 1
-                    if progress_queue:
-                        progress_queue.put(("progress-course", processed_urls))
-                    stopped_for_auth = True
-                    break
-
                 if status_code != 200:
                     logger.warning(f"Failed (HTTP {status_code}): {fetch_url}")
                     _record_failed_url(conn, status_code, fetch_url)
@@ -514,6 +526,11 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                     processed_urls += 1
                     if progress_queue:
                         progress_queue.put(("progress-course", processed_urls))
+                    pending.add(key)
+                    if use_session and (status_code == 401 or consecutive_denials >= 3):
+                        logger.error(f"HTTP {status_code}, consecutive 403s: {consecutive_denials}. Check login and course access.")
+                        stopped_for_auth = True
+                        break
                     continue
 
                 file_bytes = resp.content
