@@ -415,6 +415,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
     consecutive_denials = 0
     browser_mode = False
     pending = set()
+    skipped_previous = 0
     downloaded_set: set = set()   # cross-row dedup (same URL referenced by multiple topics)
     already_in_disk = 0
     downloaded    = 0
@@ -474,6 +475,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
 
                 # Skip URLs that previously failed (unless retry mode already cleared them)
                 if fetch_url in known_failed_urls:
+                    skipped_previous += 1
                     logger.info(f"Skipping previously-failed URL: {fetch_url}")
                     pending.add(key)
                     row_failed += 1
@@ -607,7 +609,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                 f"Progress {row_num}/{len(rows)} | "
                 f"resolved={resolved}/{total_urls} | "
                 f"already in disk={already_in_disk} | "
-                f"Failed: {failed_total}\n"
+                f"Failed: {failed_total} | Previously failed and skipped: {skipped_previous}\n"
                 f"downloaded={downloaded} | "
                 f"left={left}"
             )
@@ -626,6 +628,11 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
         _close_browser(browserUtils)
 
     left = max(total_urls - (already_in_disk + downloaded + skipped_404), 0)
+    retry_tip = (
+        f"Previously failed and skipped: {skipped_previous}. "
+        "Enable Retry Failed URLs and run Download Assets again to retry them.\n"
+        if skipped_previous else ""
+    )
     summary = (
         "\nDone.\n"
         f"Total: {total_urls}\n"
@@ -633,6 +640,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
         f"Total downloaded: {downloaded}\n"
         f"Left: {left}\n"
         f"Failed: {failed_total}\n"
+        f"{retry_tip}"
         f"Skipped not found (404): {skipped_404}\n"
         f"Skipped duplicate URL(s): {skipped_dup}\n"
         f"DB rows deleted: {deleted_rows}\n"
