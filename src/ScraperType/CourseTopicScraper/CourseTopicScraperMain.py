@@ -1,5 +1,6 @@
 import asyncio
 import os
+from queue import Queue
 from urllib.parse import urlparse
 
 from src.Logging.Logger import Logger
@@ -21,7 +22,7 @@ from src.Utility.FileUtility import FileUtility
 from src.Utility.OSUtility import OSUtility
 
 class CourseTopicScraper:
-    def __init__(self, configJson, progressQueue):
+    def __init__(self, configJson, progressQueue=None):
         self.browser = None
         self.configJson = configJson
         self.outputFolderPath = self.configJson["saveDirectory"]
@@ -43,7 +44,7 @@ class CourseTopicScraper:
         self.networkMonitor = NetworkMonitor(self.configJson)
         selectorPath = os.path.join(os.path.dirname(__file__), "ScraperModules", "Selectors.json")
         self.selectors = self.fileUtils.loadJsonFile(selectorPath)["CourseTopicScraper"]
-        self.progressQueue = progressQueue
+        self.progressQueue = progressQueue or Queue()
 
 
     def start(self):
@@ -82,6 +83,8 @@ class CourseTopicScraper:
             self.logger.info(existingDevToolUrl)
             self.browserUtils.devToolUrl = f"{parsed_url.hostname}:{parsed_url.port}"
             self.browser = self.browserUtils.loadBrowser()
+            self.apiUtils.browser = self.browser
+            self.loginUtils.browser = self.browser
             self.browser.set_window_size(1920, 1080)
             self.scrapeTopicManual()
         except Exception as e:
@@ -237,11 +240,28 @@ class CourseTopicScraper:
 
     def scrapeTopicManual(self):
         try:
-            sideBarTopicsSelector = self.selectors["sideBarTopics"][f'{self.configJson["moduleType"]}']
+            moduleType = self.configJson.get("moduleType", "COURSE-PATH")
+            if moduleType not in self.selectors["sideBarTopics"]:
+                topicUrl = self.browser.current_url
+                pageTitle = self.browser.execute_script("return document.title || '';") or "ManualCourse"
+                h1Title = self.browser.execute_script(
+                    "var h = document.querySelector('h1'); return h ? h.innerText : '';"
+                ) or pageTitle
+                courseSlug = self.fileUtils.filenameSlugify(pageTitle.split(" - ")[0] or "ManualCourse")
+                topicSlug = self.fileUtils.filenameSlugify(h1Title) or "topic"
+                currentPath = os.path.join(self.outputFolderPath, courseSlug)
+                self.logger.info(f"""----------------------------------------------------------------------------------
+                                Scraping Manual Topic: {topicSlug}: {topicUrl}
+                                """)
+                extraArgs = {"removeVScodeProjectWindow": True, "resizeHorizontalGlutter": True}
+                self.scrapeTopic(currentPath, topicSlug, None, topicUrl, extraArgs)
+                return
+
+            sideBarTopicsSelector = self.selectors["sideBarTopics"][f'{moduleType}']
             sideBarTopicsJsScript = f"""return document.querySelectorAll("{sideBarTopicsSelector}");"""
             sideBarTopics = self.browser.execute_script(sideBarTopicsJsScript)
 
-            highlightedTopicProp = self.selectors["highlightedTopic"][f'{self.configJson["moduleType"]}']
+            highlightedTopicProp = self.selectors["highlightedTopic"][f'{moduleType}']
             for highlightedTopicIdx in range(len(sideBarTopics)):
                 sideBarTopics = self.browser.execute_script(sideBarTopicsJsScript)
                 highlightedTopicJsScript = f"""return arguments[0].getAttribute("class").search("{highlightedTopicProp}") !== -1"""

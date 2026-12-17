@@ -8,6 +8,7 @@ from urllib.error import URLError
 import json
 import os
 from src.Logging.Logger import Logger
+from src.Utility.UrlUtility import UrlUtility
 from hashids import Hashids
 
 class SitemapExcelGenerator:
@@ -15,12 +16,13 @@ class SitemapExcelGenerator:
         self.logger = Logger(configJson, "SitemapExcelGenerator").logger
         self.configJson = configJson
         self.progressQueue = progressQueue
-        self.general_url = "https://www.educative.io/sitemaps/general/sitemap.xml"
-        self.answers_sitemap = "https://www.educative.io/sitemaps/answers/sitemap.xml"
+        self.base_url = UrlUtility.DEFAULT_BASE_URL
+        self.general_url = f"{self.base_url}/sitemaps/general/sitemap.xml"
+        self.answers_sitemap = f"{self.base_url}/sitemaps/answers/sitemap.xml"
         self.lesson_sitemaps = {
-            "pal_lessons": "https://www.educative.io/sitemaps/pal_lessons/sitemap.xml",
-            "course_lessons_1": "https://www.educative.io/sitemaps/course_lessons_1/sitemap.xml",
-            "course_lessons_2": "https://www.educative.io/sitemaps/course_lessons_2/sitemap.xml"
+            "pal_lessons": f"{self.base_url}/sitemaps/pal_lessons/sitemap.xml",
+            "course_lessons_1": f"{self.base_url}/sitemaps/course_lessons_1/sitemap.xml",
+            "course_lessons_2": f"{self.base_url}/sitemaps/course_lessons_2/sitemap.xml"
         }
         self.valid_categories = self.configJson.get('excelCategories', ['courses', 'path', 'cloudlabs', 'projects', 'answers', 'blog', 'newsletter'])
 
@@ -58,7 +60,7 @@ class SitemapExcelGenerator:
     def fetch_path_modules_and_lessons(self, path_slug):
         try:
             self.logger.info(f"Fetching API for path: {path_slug}")
-            req = urllib.request.Request(f'https://www.educative.io/api/collection/{path_slug}', headers={'User-Agent': 'Mozilla/5.0'})
+            req = urllib.request.Request(f'{self.base_url}/api/collection/{path_slug}', headers={'User-Agent': 'Mozilla/5.0'})
             response = urllib.request.urlopen(req, timeout=10)
             data = json.loads(response.read().decode('utf-8'))
             author_id = data['instance']['details']['author_id']
@@ -68,7 +70,7 @@ class SitemapExcelGenerator:
             hashids = Hashids(salt="", alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890")
             path_hash = hashids.encode(int(author_id), int(collection_id))
             
-            req = urllib.request.Request(f'https://www.educative.io/api/collection/{author_id}/{collection_id}/categories?update_path_item_titles=true', headers={'User-Agent': 'Mozilla/5.0'})
+            req = urllib.request.Request(f'{self.base_url}/api/collection/{author_id}/{collection_id}/categories?update_path_item_titles=true', headers={'User-Agent': 'Mozilla/5.0'})
             response = urllib.request.urlopen(req, timeout=10)
             categories_data = json.loads(response.read().decode('utf-8'))
             
@@ -95,7 +97,7 @@ class SitemapExcelGenerator:
                         for page in pages:
                             num_topics += 1
                             page_id = page.get('id')
-                            lesson_link = f"https://www.educative.io/module/page/{path_hash}/{mod_author_id}/{mod_collection_id}/{page_id}"
+                            lesson_link = f"{self.base_url}/module/page/{path_hash}/{mod_author_id}/{mod_collection_id}/{page_id}"
                             if not first_topic_link:
                                 first_topic_link = lesson_link
                             lessons_list.append({

@@ -13,6 +13,7 @@ so the existing save_topic_content / ResolveComponent pipeline works unchanged.
 """
 
 from src.ScraperType.ApiScraper.APIScraperConstants import EDUCATIVE_BASE_URL
+from src.Utility.UrlUtility import UrlUtility
 
 
 # Map page type name → List of possible API URL type IDs
@@ -45,12 +46,13 @@ class PublicContentExtractor:
         }
         """
         slug = self._slug_from_url(page_url, page_type)
+        base_url = UrlUtility.getBaseUrl(page_url, default=EDUCATIVE_BASE_URL)
         self.logger.info(f"Fetching {page_type} via API, slug={slug!r}")
 
         if page_type == "Answers":
-            return self._fetch_answers(slug)
+            return self._fetch_answers(slug, base_url=base_url)
         else:
-            return self._fetch_marketing_page(page_url, page_type, slug)
+            return self._fetch_marketing_page(page_url, page_type, slug, base_url=base_url)
 
     def enrich_image_paths(self, components: list, page_type: str, source_id: str) -> list:
         """
@@ -80,12 +82,12 @@ class PublicContentExtractor:
     #  Blog / Newsletter  →  /api/page/url/{type_id}/{slug}
     # ------------------------------------------------------------------ #
 
-    def _fetch_marketing_page(self, page_url: str, page_type: str, slug: str) -> dict:
+    def _fetch_marketing_page(self, page_url: str, page_type: str, slug: str, base_url: str = EDUCATIVE_BASE_URL) -> dict:
         type_ids = _TYPE_IDS[page_type]
         data = None
         
         for type_id in type_ids:
-            api_url = f"{EDUCATIVE_BASE_URL}/api/page/url/{type_id}/{slug}"
+            api_url = f"{base_url}/api/page/url/{type_id}/{slug}"
             self.logger.info(f"Trying Marketing page API: {api_url}")
 
             try:
@@ -259,8 +261,8 @@ class PublicContentExtractor:
     #  Answers  →  /api/edpresso/shot/url/{slug}
     # ------------------------------------------------------------------ #
 
-    def _fetch_answers(self, slug: str) -> dict:
-        api_url = f"{EDUCATIVE_BASE_URL}/api/edpresso/shot/url/{slug}"
+    def _fetch_answers(self, slug: str, base_url: str = EDUCATIVE_BASE_URL) -> dict:
+        api_url = f"{base_url}/api/edpresso/shot/url/{slug}"
         self.logger.info(f"Answers API: {api_url}")
 
         data = self.api_utils.executeJsToGetJson(api_url)

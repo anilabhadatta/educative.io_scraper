@@ -19,7 +19,7 @@ class ResolveComponent:
                 if not (content.get("slidesEnabled") and content.get("isSlides") and slides_id):
                     continue
 
-                slides_api_url = f"{EDUCATIVE_BASE_URL}/api/slides/data?slides_id={slides_id}"
+                slides_api_url = f"{self.apiUtils._getActiveBaseUrl()}/api/slides/data?slides_id={slides_id}"
                 self.logger.info(f"Fetching slides data for DrawIOWidget slidesId={slides_id}")
                 self.loginUtils.checkIfLoggedIn()
                 slides_data = self.apiUtils.executeJsToGetJson(slides_api_url)
@@ -91,7 +91,7 @@ class ResolveComponent:
                     continue
 
                 lazyApiUrl = (
-                    f"{EDUCATIVE_BASE_URL}/api/collection/{collectionId}/{courseId}"
+                    f"{self.apiUtils._getActiveBaseUrl()}/api/collection/{collectionId}/{courseId}"
                     f"/page/{pageId}/{contentRevision}/{widgetIndex}?work_type={workType}"
                 )
                 self.logger.info(f"Fetching LazyLoad widget {widgetIndex}: {lazyApiUrl}")
