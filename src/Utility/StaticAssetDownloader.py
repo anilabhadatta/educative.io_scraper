@@ -164,6 +164,14 @@ def _close_browser(browser_utils):
 
 def _fetch_with_reconnect(browser, url, base_url, login, logger):
     try:
+        return _fetch_browser_once(browser, url, base_url, login, logger)
+    except requests.RequestException as exc:
+        logger.warning(f"Browser fetch failed for {url}: {exc}. Retrying once.")
+        return _fetch_browser_once(browser, url, base_url, login, logger)
+
+
+def _fetch_browser_once(browser, url, base_url, login, logger):
+    try:
         return _browser_asset(browser, url)
     except WebDriverException as exc:
         disconnected = isinstance(exc, InvalidSessionIdException) or any(
@@ -196,12 +204,14 @@ def _browser_asset(browser, url):
                 return done({status: response.status, type});
             const reader = new FileReader();
             reader.onload = () => done({status: 200, type, data: reader.result.split(',')[1]});
-            reader.onerror = () => done(null);
+            reader.onerror = () => done({error: "FileReader failed"});
             reader.readAsDataURL(await response.blob());
-          }).catch(() => done(null));
+          }).catch(err => done({error: err.name + ": " + err.message}));
     """, url)
     if not result:
         raise requests.RequestException("Browser fetch failed")
+    if result.get("error"):
+        raise requests.RequestException(result["error"])
     response = requests.Response()
     response.status_code = result["status"]
     response.headers["Content-Type"] = result["type"]
@@ -401,6 +411,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
         conn.close()
         _close_browser(browserUtils)
         raise
+    consecutive_fetch_errors = 0
     consecutive_denials = 0
     browser_mode = False
     pending = set()
@@ -490,20 +501,27 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                         stopped_for_auth = True
                         break
                 except (requests.RequestException, WebDriverException) as e:
-                    if use_session and browser_mode:
+                    if isinstance(e, WebDriverException):
                         logger.error(f"Browser download failed: {e}")
                         failed_total += 1
                         stopped_for_auth = True
                         break
                     logger.warning(f"Request error for {fetch_url}: {e}")
+                    pending.add(key)
+                    consecutive_fetch_errors += 1
                     _record_failed_url(conn, -1, fetch_url)  # -1 = network/request error
                     row_failed   += 1
                     failed_total += 1
                     processed_urls += 1
                     if progress_queue:
                         progress_queue.put(("progress-course", processed_urls))
+                    if consecutive_fetch_errors >= 3:
+                        logger.error("Three consecutive request failures. Pausing downloads.")
+                        stopped_for_auth = True
+                        break
                     continue
 
+                consecutive_fetch_errors = 0
                 status_code = resp.status_code
                 if use_session:
                     consecutive_denials = consecutive_denials + 1 if status_code == 403 else 0
@@ -559,8 +577,8 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                 osUtils.sleep(0.5)
 
             if stopped_for_auth:
-                logger.error("Stopping downloader due to access or browser failure.")
-                print("Stopping downloader due to access or browser failure.")
+                logger.error("Stopping downloader due to access, network or browser failure.")
+                print("Stopping downloader due to access, network or browser failure.")
                 if progress_queue:
                     progress_queue.put(("progress-topic", row_num))
                     progress_queue.put(("color", "red"))
@@ -618,7 +636,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
         f"Skipped not found (404): {skipped_404}\n"
         f"Skipped duplicate URL(s): {skipped_dup}\n"
         f"DB rows deleted: {deleted_rows}\n"
-        f"Stopped early (access/browser error): {'yes' if stopped_for_auth else 'no'}"
+        f"Stopped early (access/network/browser error): {'yes' if stopped_for_auth else 'no'}"
     )
     logger.info(summary)
     print(summary)
