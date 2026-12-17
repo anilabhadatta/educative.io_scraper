@@ -5,9 +5,7 @@ Reads every URL stored in the static_assets table, downloads the file via an
 authenticated requests.Session (cookies extracted from the browser after login),
 and saves it under save_dir/ mirroring the URL path exactly.
 
-No CORS issues — downloads happen server-side via Python requests, not via
-browser-side fetch(). The browser is only used to authenticate and hand over
-its cookies.
+Authenticated assets fall back to same-origin browser fetch on access errors.
 
 Extension rules
 ---------------
@@ -30,12 +28,14 @@ Usage
 """
 
 import asyncio
+import base64
 import configparser
 import json
 import sqlite3
 import sys
 from pathlib import Path
 import requests
+from selenium.common.exceptions import WebDriverException
 
 from src.Common.Constants import constants
 from src.Main.LoginAccount import LoginAccount
@@ -155,6 +155,37 @@ def _detect_base_url_from_db(conn: sqlite3.Connection) -> str:
     return UrlUtility.DEFAULT_BASE_URL
 
 
+def _close_browser(browser_utils):
+    try:
+        asyncio.get_event_loop().run_until_complete(browser_utils.shutdownChromeViaWebsocket())
+    except Exception:
+        pass
+
+
+def _browser_asset(browser, url):
+    result = browser.execute_async_script("""
+        const [url, done] = arguments;
+        fetch(url, {mode: 'same-origin', credentials: 'same-origin',
+                    signal: AbortSignal.timeout(25000)})
+          .then(async response => {
+            const type = response.headers.get('content-type') || '';
+            if (response.status !== 200 || type.includes('text/html'))
+                return done({status: response.status, type});
+            const reader = new FileReader();
+            reader.onload = () => done({status: 200, type, data: reader.result.split(',')[1]});
+            reader.onerror = () => done(null);
+            reader.readAsDataURL(await response.blob());
+          }).catch(() => done(null));
+    """, url)
+    if not result:
+        raise requests.RequestException("Browser fetch failed")
+    response = requests.Response()
+    response.status_code = result["status"]
+    response.headers["Content-Type"] = result["type"]
+    response._content = base64.b64decode(result.get("data", ""))
+    return response
+
+
 def _build_session(browser, base_url: str = None) -> requests.Session:
     """
     Extract all cookies from the authenticated browser and load them into a
@@ -181,7 +212,13 @@ def _build_session(browser, base_url: str = None) -> requests.Session:
     return session
 
 def _normalize_educative_api_url(raw_url, base_url: str = None) -> str:
-    return UrlUtility.normalizeApiUrl(raw_url, base_url=base_url, include_udata=True)
+    normalized = UrlUtility.normalizeApiUrl(raw_url, base_url=base_url, include_udata=True)
+    if normalized and base_url and "://" in normalized:
+        target_base = UrlUtility.getBaseUrl(base_url)
+        after_scheme = normalized.split("://", 1)[1]
+        path_and_query = "/" + after_scheme.split("/", 1)[1] if "/" in after_scheme else ""
+        normalized = f"{target_base}{path_and_query}"
+    return normalized
 
 
 def _resolve_url_entry(entry, save_dir: Path, base_url: str = None):
@@ -272,15 +309,8 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
     conn = _connect(db_path)
     _ensure_failed_urls_table(conn)
 
-    # If retry mode: clear all previously-failed URLs so they get re-attempted.
-    if retry_failed:
-        conn.execute("DELETE FROM failed_urls")
-        conn.commit()
-        logger.info("retry_failed=True: cleared all previously failed URLs from failed_urls table.")
-        print("retry_failed=True: cleared all previously failed URLs — will retry them.")
-
-    # Load the current set of known-failed URLs to skip (empty when retry_failed cleared them).
-    known_failed_urls: set = _load_failed_urls(conn)
+    # Preserve unattempted failures when a retry is interrupted.
+    known_failed_urls = set() if retry_failed else _load_failed_urls(conn)
     if known_failed_urls:
         logger.info(f"Skipping {len(known_failed_urls)} previously-failed URL(s) (set retry_failed=True to retry).")
         print(f"Skipping {len(known_failed_urls)} previously-failed URL(s).")
@@ -326,7 +356,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
         progress_queue.put(("max-course", total_urls))
         progress_queue.put(("progress-course", 0))
 
-    # ── Start browser, log in, extract cookies, then close browser ── #
+    # ── Start browser, log in, extract cookies, keep browser available for authenticated fallback ── #
     browserUtils = BrowserUtility(config_json)
     loginUtils   = LoginAccount(config_json)
     osUtils      = OSUtility(config_json)
@@ -346,16 +376,10 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
     except Exception as e:
         logger.error(f"Login / cookie extraction failed: {e}")
         conn.close()
+        _close_browser(browserUtils)
         raise
-    finally:
-        try:
-            asyncio.get_event_loop().run_until_complete(
-                browserUtils.shutdownChromeViaWebsocket()
-            )
-        except Exception:
-            pass
-
-    # ── Download loop — per topic row, pure Python requests, no browser, no CORS ── #
+    browser_mode = False
+    pending = set()
     downloaded_set: set = set()   # cross-row dedup (same URL referenced by multiple topics)
     already_in_disk = 0
     downloaded    = 0
@@ -390,19 +414,12 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
             row_failed = 0
 
             for key, fetch_url, dest, use_session in row_urls:
+                if key in pending:
+                    row_failed += 1
+                    continue
                 if key in downloaded_set:
                     skipped += 1
                     skipped_dup += 1
-                    continue
-
-                # Skip URLs that previously failed (unless retry mode already cleared them)
-                if fetch_url in known_failed_urls:
-                    logger.info(f"Skipping previously-failed URL: {fetch_url}")
-                    downloaded_set.add(key)
-                    skipped += 1
-                    processed_urls += 1
-                    if progress_queue:
-                        progress_queue.put(("progress-course", processed_urls))
                     continue
 
                 # Check if already on disk
@@ -420,10 +437,40 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                         progress_queue.put(("progress-course", processed_urls))
                     continue
 
+                # Skip URLs that previously failed (unless retry mode already cleared them)
+                if fetch_url in known_failed_urls:
+                    logger.info(f"Skipping previously-failed URL: {fetch_url}")
+                    pending.add(key)
+                    row_failed += 1
+                    skipped += 1
+                    processed_urls += 1
+                    if progress_queue:
+                        progress_queue.put(("progress-course", processed_urls))
+                    continue
+
                 logger.info(f"Downloading: {fetch_url}")
                 try:
-                    resp = session.get(fetch_url, timeout=30) if use_session else requests.get(fetch_url, timeout=30)
-                except requests.RequestException as e:
+                    if not use_session:
+                        resp = requests.get(fetch_url, timeout=30)
+                    elif browser_mode:
+                        resp = _browser_asset(browser, fetch_url)
+                    else:
+                        resp = session.get(fetch_url, timeout=30)
+                        if resp.status_code in (401, 403) or "text/html" in resp.headers.get("Content-Type", ""):
+                            logger.warning(f"Session returned {resp.status_code}, checking in signed-in browser")
+                            browser_mode = True
+                            resp = _browser_asset(browser, fetch_url)
+                    if use_session and "text/html" in resp.headers.get("Content-Type", "") and resp.status_code == 200:
+                        logger.error("Browser returned HTML instead of an asset. Check login and lesson access.")
+                        failed_total += 1
+                        stopped_for_auth = True
+                        break
+                except (requests.RequestException, WebDriverException) as e:
+                    if use_session and browser_mode:
+                        logger.error(f"Browser download failed: {e}")
+                        failed_total += 1
+                        stopped_for_auth = True
+                        break
                     logger.warning(f"Request error for {fetch_url}: {e}")
                     _record_failed_url(conn, -1, fetch_url)  # -1 = network/request error
                     row_failed   += 1
@@ -445,7 +492,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                         progress_queue.put(("progress-course", processed_urls))
                     continue
 
-                if status_code in (401, 403):
+                if use_session and status_code in (401, 403):
                     logger.error(
                         f"Auth failed (HTTP {status_code}) for {fetch_url}. "
                         "Stopping downloader."
@@ -456,8 +503,8 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                     processed_urls += 1
                     if progress_queue:
                         progress_queue.put(("progress-course", processed_urls))
-                    # stopped_for_auth = True
-                    # break
+                    stopped_for_auth = True
+                    break
 
                 if status_code != 200:
                     logger.warning(f"Failed (HTTP {status_code}): {fetch_url}")
@@ -483,6 +530,8 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                 dest.write_bytes(file_bytes)
 
                 downloaded_set.add(key)
+                conn.execute("DELETE FROM failed_urls WHERE url = ?", (fetch_url,))
+                conn.commit()
                 downloaded += 1
                 processed_urls += 1
                 if progress_queue:
@@ -493,8 +542,8 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
                 osUtils.sleep(0.5)
 
             if stopped_for_auth:
-                logger.error("Stopping downloader due to authentication/authorization failure.")
-                print("Stopping downloader due to authentication/authorization failure.")
+                logger.error("Stopping downloader due to access or browser failure.")
+                print("Stopping downloader due to access or browser failure.")
                 if progress_queue:
                     progress_queue.put(("progress-topic", row_num))
                     progress_queue.put(("color", "red"))
@@ -514,7 +563,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
             else:
                 logger.warning(
                     f"Keeping static_assets row (course_id={course_id}, topic_index={topic_index}): "
-                    f"{row_failed} URL(s) failed — will retry on next run"
+                    f"{row_failed} URL(s) unresolved — enable Retry Failed URLs"
                 )
 
             resolved = already_in_disk + downloaded + skipped_404
@@ -539,6 +588,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
             progress_queue.put(("color", "red"))
     finally:
         conn.close()
+        _close_browser(browserUtils)
 
     left = max(total_urls - (already_in_disk + downloaded + skipped_404), 0)
     summary = (
@@ -551,7 +601,7 @@ def download_all(db_path: str, config_json: dict, progress_queue=None, retry_fai
         f"Skipped not found (404): {skipped_404}\n"
         f"Skipped duplicate URL(s): {skipped_dup}\n"
         f"DB rows deleted: {deleted_rows}\n"
-        f"Stopped early (401/403): {'yes' if stopped_for_auth else 'no'}"
+        f"Stopped early (access/browser error): {'yes' if stopped_for_auth else 'no'}"
     )
     logger.info(summary)
     print(summary)
